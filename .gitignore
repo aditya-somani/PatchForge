@@ -12,6 +12,7 @@ venv/
 # Environment & Secrets
 .env
 .env.*
+!.env.example
 
 # Task Factory runtime outputs & cloned target repos
 workspaces/
