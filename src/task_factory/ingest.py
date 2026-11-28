@@ -77,12 +77,93 @@ def parse_pytest_summary(output: str) -> tuple[int, int]:
     return total, passed
 
 
-def _normalize_test_command(test_command: list[str] | None) -> list[str]:
-    """Default to the active Python interpreter's pytest module for reliability."""
+def _venv_python_path(venv_dir: Path) -> Path:
+    """Return the platform-appropriate Python executable inside a venv."""
+    win_py = venv_dir / "Scripts" / "python.exe"
+    if win_py.exists():
+        return win_py
+    posix_py = venv_dir / "bin" / "python"
+    if posix_py.exists():
+        return posix_py
+    return win_py if sys.platform == "win32" else posix_py
+
+
+def _install_packages(
+    venv_python: Path,
+    packages: list[str],
+    cwd: Path,
+    timeout_seconds: int = 180,
+) -> None:
+    """Install packages into ``venv_python`` using ``uv`` if available, else ``pip``."""
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        cmd = [uv_bin, "pip", "install", "--python", str(venv_python), *packages]
+    else:
+        cmd = [str(venv_python), "-m", "pip", "install", "-q", *packages]
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise BaselineVerificationError(
+            f"Dependency installation timed out after {timeout_seconds}s"
+        ) from exc
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise BaselineVerificationError(
+            f"Failed to install repo dependencies ({proc.returncode}):\n{detail[-1000:]}"
+        )
+
+
+def provision_repo_venv(local_path: Path, timeout_seconds: int = 180) -> Path:
+    """Create a dedicated ``.venv`` in ``local_path`` and install repo dependencies."""
+    venv_dir = local_path / ".venv"
+    venv_python = _venv_python_path(venv_dir)
+
+    if not venv_python.exists():
+        proc = subprocess.run(
+            [sys.executable, "-m", "venv", str(venv_dir)],
+            cwd=str(local_path),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise BaselineVerificationError(
+                f"Failed to create per-repo venv at {venv_dir}: {proc.stderr.strip()}"
+            )
+        venv_python = _venv_python_path(venv_dir)
+
+    install_targets: list[str] = ["pytest"]
+    if (local_path / "pyproject.toml").exists() or (local_path / "setup.py").exists():
+        install_targets.append("-e")
+        install_targets.append(".")
+    for req_name in ("requirements.txt", "requirements-dev.txt", "test-requirements.txt"):
+        if (local_path / req_name).exists():
+            install_targets.extend(["-r", req_name])
+
+    _install_packages(venv_python, install_targets, cwd=local_path, timeout_seconds=timeout_seconds)
+    return venv_python
+
+
+def _normalize_test_command(
+    test_command: list[str] | None,
+    python_executable: str | None = None,
+) -> list[str]:
+    """Default to the target Python interpreter's pytest module for reliability."""
+    py_exe = python_executable or sys.executable
     if not test_command:
-        return [sys.executable, "-m", "pytest", "-q"]
+        return [py_exe, "-m", "pytest", "-q"]
     if test_command[0] == "pytest":
-        return [sys.executable, "-m", "pytest", *test_command[1:]]
+        return [py_exe, "-m", "pytest", *test_command[1:]]
     return list(test_command)
 
 
@@ -93,6 +174,7 @@ def ingest_and_verify(
     commit_sha: str | None = None,
     test_command: list[str] | None = None,
     timeout_seconds: int = 120,
+    isolated_venv: bool = False,
 ) -> RepoBaseline:
     """Clone or update ``repo_url`` and verify that 100% of baseline tests pass.
 
@@ -129,7 +211,8 @@ def ingest_and_verify(
         _run_git(["checkout", "--detach", commit_sha], cwd=local_path)
 
     resolved_sha = _run_git(["rev-parse", "HEAD"], cwd=local_path)
-    cmd = _normalize_test_command(test_command)
+    py_exe = str(provision_repo_venv(local_path)) if isolated_venv else None
+    cmd = _normalize_test_command(test_command, python_executable=py_exe)
 
     start = time.perf_counter()
     try:

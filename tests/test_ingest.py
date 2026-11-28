@@ -9,8 +9,10 @@ import pytest
 
 from task_factory.ingest import (
     BaselineVerificationError,
+    _normalize_test_command,
     ingest_and_verify,
     parse_pytest_summary,
+    provision_repo_venv,
 )
 
 
@@ -76,3 +78,31 @@ def test_ingest_and_verify_rejects_failing_baseline(tmp_path: Path) -> None:
             workspace_root=tmp_path / "workspaces",
             repo_name="broken-sample",
         )
+
+
+def test_provision_repo_venv_detects_manifest_and_normalizes_cmd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_dir = tmp_path / "sample_pkg"
+    repo_dir.mkdir()
+    (repo_dir / "pyproject.toml").write_text("[project]\nname='sample'\n", encoding="utf-8")
+    (repo_dir / "requirements.txt").write_text("requests\n", encoding="utf-8")
+
+    captured: dict[str, object] = {}
+
+    def fake_install(
+        venv_python: Path, packages: list[str], cwd: Path, timeout_seconds: int = 180
+    ) -> None:
+        captured["venv_python"] = venv_python
+        captured["packages"] = packages
+        captured["cwd"] = cwd
+
+    monkeypatch.setattr("task_factory.ingest._install_packages", fake_install)
+    venv_py = provision_repo_venv(repo_dir)
+
+    assert venv_py.exists()
+    assert captured["cwd"] == repo_dir
+    assert captured["packages"] == ["pytest", "-e", ".", "-r", "requirements.txt"]
+
+    cmd = _normalize_test_command(["pytest", "-v"], python_executable=str(venv_py))
+    assert cmd == [str(venv_py), "-m", "pytest", "-v"]
