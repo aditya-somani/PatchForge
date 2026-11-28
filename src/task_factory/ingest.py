@@ -7,6 +7,7 @@ test suite with strict timeouts, parses test counts, and returns a verified
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -214,11 +215,15 @@ def ingest_and_verify(
     py_exe = str(provision_repo_venv(local_path)) if isolated_venv else None
     cmd = _normalize_test_command(test_command, python_executable=py_exe)
 
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+
     start = time.perf_counter()
     try:
         proc = subprocess.run(
             cmd,
             cwd=str(local_path),
+            env=env,
             capture_output=True,
             text=True,
             timeout=timeout_seconds,
