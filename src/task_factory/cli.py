@@ -27,9 +27,10 @@ def run_factory(
     output_dir: Path | str = "artifacts",
     isolated_venv: bool = False,
     use_groq: bool = False,
-    groq_model: str = DEFAULT_GROQ_MODEL,
+    groq_models: list[str] | None = None,
 ) -> tuple[list[GeneratedTask], list[ModelEvalResult]]:
     """Run the full 5-phase PatchForge pipeline on ``repo_url``."""
+    models = groq_models or [DEFAULT_GROQ_MODEL]
     baseline = ingest_and_verify(
         repo_url=repo_url,
         workspace_root=workspace_root,
@@ -41,7 +42,7 @@ def run_factory(
     pool: GroqKeyPool | None = None
     if use_groq:
         pool = GroqKeyPool()
-        spec_gen = make_groq_spec_generator(pool, model=groq_model)
+        spec_gen = make_groq_spec_generator(pool, model=models[-1])
 
     tasks: list[GeneratedTask] = []
     for idx, target in enumerate(candidates):
@@ -62,9 +63,10 @@ def run_factory(
 
     results: list[ModelEvalResult] = []
     if use_groq and pool is not None:
-        solver = make_groq_patch_solver(pool, model=groq_model)
-        for task in tasks:
-            results.append(evaluate_model_on_task(task, model_name=groq_model, solver=solver))
+        for model_id in models:
+            solver = make_groq_patch_solver(pool, model=model_id)
+            for task in tasks:
+                results.append(evaluate_model_on_task(task, model_name=model_id, solver=solver))
     else:
         # Offline sanity check: evaluate the untouched stub (proves failure detection works)
         for task in tasks:
@@ -91,9 +93,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", default="artifacts", help="Directory for JSON & Markdown outputs")
     parser.add_argument("--isolated-venv", action="store_true", help="Provision per-repo .venv")
     parser.add_argument("--use-groq", action="store_true", help="Use GroqKeyPool from .env / env")
-    parser.add_argument("--model", default=DEFAULT_GROQ_MODEL, help="Groq model ID")
+    parser.add_argument(
+        "--models",
+        default=DEFAULT_GROQ_MODEL,
+        help="Comma-separated Groq model IDs to benchmark",
+    )
     args = parser.parse_args(argv)
 
+    model_list = [m.strip() for m in args.models.split(",") if m.strip()]
     tasks, results = run_factory(
         repo_url=args.repo,
         max_tasks=args.max_tasks,
@@ -101,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         output_dir=args.output,
         isolated_venv=args.isolated_venv,
         use_groq=args.use_groq,
-        groq_model=args.model,
+        groq_models=model_list,
     )
     print(render_markdown_report(tasks, results))
     return 0

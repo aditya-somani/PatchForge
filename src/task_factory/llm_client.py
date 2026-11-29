@@ -19,8 +19,8 @@ from task_factory.schemas import GeneratedTask
 from task_factory.spec_synth import TaskContext
 
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
-_RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+_RETRYABLE_STATUS_CODES = {401, 403, 429, 500, 502, 503, 504}
 
 
 class GroqPoolError(RuntimeError):

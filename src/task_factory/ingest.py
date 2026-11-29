@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 from task_factory.schemas import RepoBaseline
@@ -144,10 +145,35 @@ def provision_repo_venv(local_path: Path, timeout_seconds: int = 180) -> Path:
         venv_python = _venv_python_path(venv_dir)
 
     install_targets: list[str] = ["pytest"]
-    if (local_path / "pyproject.toml").exists() or (local_path / "setup.py").exists():
-        install_targets.append("-e")
-        install_targets.append(".")
-    for req_name in ("requirements.txt", "requirements-dev.txt", "test-requirements.txt"):
+    pyproject_path = local_path / "pyproject.toml"
+    extras: list[str] = []
+
+    if pyproject_path.is_file():
+        try:
+            data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError:
+            data = {}
+        opt_deps = data.get("project", {}).get("optional-dependencies", {})
+        for group_name in ("test", "tests", "testing"):
+            if group_name in opt_deps:
+                extras.append(group_name)
+        dep_groups = data.get("dependency-groups", {})
+        for group_name in ("test", "tests", "testing"):
+            for item in dep_groups.get(group_name, []):
+                if isinstance(item, str) and item not in install_targets:
+                    install_targets.append(item)
+
+    if pyproject_path.exists() or (local_path / "setup.py").exists():
+        pkg_spec = f".[{','.join(extras)}]" if extras else "."
+        install_targets.extend(["-e", pkg_spec])
+
+    for req_name in (
+        "requirements.txt",
+        "requirements-dev.txt",
+        "test-requirements.txt",
+        "requirements/tests.txt",
+        "requirements/test.txt",
+    ):
         if (local_path / req_name).exists():
             install_targets.extend(["-r", req_name])
 
