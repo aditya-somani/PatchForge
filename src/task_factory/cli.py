@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from task_factory.evaluator import evaluate_model_on_task
+from task_factory.harbor import export_harbor_suite
 from task_factory.ingest import ingest_and_verify
 from task_factory.llm_client import (
     DEFAULT_GROQ_MODEL,
@@ -79,6 +80,7 @@ def run_factory(
             )
 
     write_artifacts(output_dir, tasks, results)
+    export_harbor_suite(tasks, Path(output_dir) / "harbor_tasks")
     return tasks, results
 
 
