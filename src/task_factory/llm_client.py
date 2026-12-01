@@ -179,19 +179,84 @@ def make_groq_spec_generator(
     return _generate
 
 
+def _splice_function_into_file(
+    stubbed_source: str,
+    symbol_name: str,
+    replacement_fn_source: str,
+) -> str:
+    """Replace the stubbed function/method in ``stubbed_source`` with ``replacement_fn_source``."""
+    import ast
+    import textwrap
+
+    tree = ast.parse(stubbed_source)
+    target_node: ast.FunctionDef | ast.AsyncFunctionDef | None = None
+    if "." in symbol_name:
+        cls_name, method_name = symbol_name.split(".", 1)
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name == cls_name:
+                for child in node.body:
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == method_name:
+                        target_node = child
+                        break
+    else:
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == symbol_name:
+                target_node = node
+                break
+
+    if target_node is None or target_node.end_lineno is None:
+        return replacement_fn_source
+
+    lines = stubbed_source.splitlines(keepends=True)
+    start_idx = target_node.lineno - 1
+    end_idx = target_node.end_lineno
+    indent = " " * target_node.col_offset
+
+    dedented = textwrap.dedent(replacement_fn_source).strip("\r\n")
+    indented_lines = [
+        (f"{indent}{ln}\n" if ln.strip() else "\n") for ln in dedented.splitlines()
+    ]
+    return "".join([*lines[:start_idx], *indented_lines, *lines[end_idx:]])
+
+
 def make_groq_patch_solver(
     pool: GroqKeyPool,
     model: str = DEFAULT_GROQ_MODEL,
 ) -> Callable[[GeneratedTask, str], str]:
-    """Create a Phase 5 model solver returning a unified git diff or replacement body."""
+    """Create a Phase 5 model solver returning the updated Python file contents."""
 
     def _solve(task: GeneratedTask, stubbed_file_source: str) -> str:
+        src_lines = stubbed_file_source.splitlines()
+        if len(src_lines) <= 150:
+            prompt = (
+                f"Issue: {task.issue_title}\n\n{task.issue_description}\n\n"
+                f"Current stubbed contents of `{task.target.file_path}`:\n"
+                f"```python\n{stubbed_file_source}\n```\n\n"
+                f"Return ONLY the complete updated Python file contents for `{task.target.file_path}` "
+                "inside a ```python ... ``` block."
+            )
+            raw = pool.chat_completion(
+                messages=[
+                    {"role": "system", "content": "You are an expert Python engineer."},
+                    {"role": "user", "content": prompt},
+                ],
+                model=model,
+                temperature=0.0,
+            )
+            code_match = re.search(r"```python\s*(.*?)```", raw, re.DOTALL)
+            return (code_match.group(1) if code_match else raw).strip() + "\n"
+
+        # Focused window for large files (avoids 413 Payload Too Large on free-tier APIs)
+        lo = max(0, task.target.start_line - 45)
+        hi = min(len(src_lines), task.target.start_line + 35)
+        window = "\n".join(src_lines[lo:hi])
+        short_name = task.target.symbol_name.split(".")[-1]
         prompt = (
             f"Issue: {task.issue_title}\n\n{task.issue_description}\n\n"
-            f"Current stubbed contents of `{task.target.file_path}`:\n"
-            f"```python\n{stubbed_file_source}\n```\n\n"
-            f"Return ONLY the complete updated Python file contents for `{task.target.file_path}` "
-            "inside a ```python ... ``` block."
+            f"Relevant snippet around `{task.target.symbol_name}` in `{task.target.file_path}`:\n"
+            f"```python\n{window}\n```\n\n"
+            f"Return ONLY the complete Python implementation of `{short_name}` "
+            "(including its `def ...:` signature) inside a ```python ... ``` block."
         )
         raw = pool.chat_completion(
             messages=[
@@ -202,6 +267,7 @@ def make_groq_patch_solver(
             temperature=0.0,
         )
         code_match = re.search(r"```python\s*(.*?)```", raw, re.DOTALL)
-        return (code_match.group(1) if code_match else raw).strip() + "\n"
+        fn_code = (code_match.group(1) if code_match else raw).strip() + "\n"
+        return _splice_function_into_file(stubbed_file_source, task.target.symbol_name, fn_code)
 
     return _solve

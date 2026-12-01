@@ -19,6 +19,7 @@ Instead of asking an LLM to invent toy coding problems from scratch (which often
    - **Green:** Applying `gold_patch_diff` restores 100% passing tests.
 4. **Synthesizes & Audits Specs (`spec_synth.py`):** Generates a realistic GitHub issue ticket from the signature, docstring, and failing test expectations, then audits `ambiguity_score` (0.0–1.0) for parameter/exception coverage and zero code leaks.
 5. **Evaluates & Diagnoses Models (`evaluator.py`, `reporter.py`, `llm_client.py`):** Benchmarks models in fresh Git worktrees using a **circular round-robin Groq API key pool** (`GROQ_API_KEYS` with automatic `401`/`403`/`429` failover) and classifies failures (`syntax_or_import`, `signature_mismatch`, `hallucinated_api`, `logic_or_edge_case`, `timeout`).
+6. **Exports Harbor v0.25.x Task Packages (`harbor.py`):** Packages every validated task into Harbor's standardized containerized layout (`task.toml`, `instruction.md`, `environment/Dockerfile` + `stub.patch`, `solution/solve.sh`, `tests/test.sh`).
 
 ---
 
@@ -35,24 +36,27 @@ copy .env.example .env
 # 3. Run unit & integration tests (24 tests)
 .venv\Scripts\python.exe -m pytest -v
 
-# 4. Run end-to-end task generation + multi-model benchmark
-.venv\Scripts\python.exe -m task_factory.cli ^
-  --repo https://github.com/pallets/itsdangerous.git ^
-  --max-tasks 4 ^
-  --isolated-venv ^
-  --use-groq ^
+# 4. Run end-to-end task generation + Harbor export + multi-model benchmark (compulsory repo: pallets/click)
+.venv/Scripts/python.exe -m task_factory.cli \
+  --repo https://github.com/pallets/click.git \
+  --max-tasks 4 \
+  --isolated-venv \
+  --use-groq \
   --models openai/gpt-oss-20b,openai/gpt-oss-120b
+
+# 5. Launch the Vercel-inspired Web Dashboard
+.venv/Scripts/python.exe -m task_factory.web --port 8080
 ```
 
 ---
 
-## Live Benchmark Snapshot (`pallets/itsdangerous`)
+## Live Benchmark Snapshot (`pallets/click`)
 
-- **Generated Tasks:** `4`
+- **Generated Tasks:** `4` (exported to `artifacts/harbor_tasks/`)
 - **Red→Green Proven Valid:** `4 / 4` (100%)
 - **Average Ambiguity Score:** `1.0 / 1.0`
 
-| Model | Tier 1 (Isolated) | Tier 2 (Stateful) | Overall |
-| :--- | :---: | :---: | :---: |
-| `openai/gpt-oss-120b` | 2/2 (100%) | 2/2 (100%) | **4/4 (100%)** |
-| `openai/gpt-oss-20b` | 1/2 (50%) | 2/2 (100%) | **3/4 (75%)** |
+| Model | Tier 1 (Isolated) | Overall | Failure Breakdown |
+| :--- | :---: | :---: | :--- |
+| `openai/gpt-oss-120b` | 1/4 (25%) | **1/4 (25%)** | `1 syntax_or_import`, `2 logic_or_edge_case` |
+| `openai/gpt-oss-20b` | 1/4 (25%) | **1/4 (25%)** | `1 syntax_or_import`, `1 logic_or_edge_case`, `1 hallucinated_api` |
