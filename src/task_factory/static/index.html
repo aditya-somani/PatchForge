@@ -425,7 +425,7 @@
     <section class="run-bar">
       <div class="field">
         <label for="repoInput">Target Git Repo</label>
-        <input id="repoInput" type="text" value="https://github.com/pallets/itsdangerous.git" />
+        <input id="repoInput" type="text" value="https://github.com/pallets/click.git" />
       </div>
       <div class="field">
         <label for="modelsInput">Groq Models (comma-separated)</label>
@@ -534,6 +534,9 @@
 
     function render() {
       const { tasks, results, summary } = state;
+      if (tasks[0]?.baseline?.repo_url) {
+        document.getElementById("repoInput").value = tasks[0].baseline.repo_url;
+      }
       document.getElementById("kpiTasks").textContent = summary.tasks_total ?? 0;
       document.getElementById("kpiRepo").textContent = tasks[0]?.baseline?.repo_name
         ? `${tasks[0].baseline.repo_name}@${tasks[0].baseline.commit_sha.slice(0, 7)}`
